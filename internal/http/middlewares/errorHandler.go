@@ -45,8 +45,8 @@ func MakeErrorHandler(logger *zap.Logger) func(ctx *fiber.Ctx, err error) error 
 			for i, s := range mde.Stack {
 				lf = append(lf, zap.String(fmt.Sprintf("stack_%d", i), s))
 			}
-			// TODO: map the remaining domain errors; until then they surface as 409
-			code = fiber.ErrConflict.Code
+			// Repository failures (driver, Scylla): ours, so the code stays 500. The domain
+			// errors with an HTTP meaning of their own are mapped below.
 
 		default:
 			lf = append(lf,

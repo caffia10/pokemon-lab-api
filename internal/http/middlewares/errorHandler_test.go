@@ -22,7 +22,7 @@ func TestErrorHandlerStatus(t *testing.T) {
 		{"not found wrapped in metadata", mderrors.NewMetadataError(core.ErrNotFoundPokemon, mderrors.MakeIdMetaData("x")), fiber.StatusNotFound},
 		{"not found, bare sentinel", core.ErrNotFoundPokemonType, fiber.StatusNotFound},
 		{"fiber error keeps its code", fiber.NewError(fiber.StatusBadRequest, "bad"), fiber.StatusBadRequest},
-		{"other metadata error", mderrors.NewMetadataError(errors.New("boom")), fiber.StatusConflict},
+		{"repository failure", mderrors.NewMetadataError(errors.New("gocql: no hosts available")), fiber.StatusInternalServerError},
 		{"unknown error", errors.New("boom"), fiber.StatusInternalServerError},
 	}
 

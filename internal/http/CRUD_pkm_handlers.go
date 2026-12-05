@@ -87,7 +87,7 @@ func makeRetrieveAllPokemonHandler(repo core.PokemonRepository) fiber.Handler {
 }
 
 // pokemonIdParam reads the :id param. The partition key is a UUID: anything else is rejected
-// here instead of letting the driver fail to marshal it and surface as a 409.
+// here instead of letting the driver fail to marshal it and surface as a 500.
 func pokemonIdParam(ctx *fiber.Ctx) (string, error) {
 	id := ctx.Params("id")
 	if _, err := uuid.Parse(id); err != nil {

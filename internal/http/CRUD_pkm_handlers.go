@@ -86,10 +86,23 @@ func makeRetrieveAllPokemonHandler(repo core.PokemonRepository) fiber.Handler {
 	}
 }
 
+// pokemonIdParam reads the :id param. The partition key is a UUID: anything else is rejected
+// here instead of letting the driver fail to marshal it and surface as a 409.
+func pokemonIdParam(ctx *fiber.Ctx) (string, error) {
+	id := ctx.Params("id")
+	if _, err := uuid.Parse(id); err != nil {
+		return "", fiber.NewError(fiber.StatusBadRequest, "id must be a UUID: "+id)
+	}
+	return id, nil
+}
+
 func makeRetrievePokemonHandler(repo core.PokemonRepository) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
 
-		id := ctx.Params("id")
+		id, err := pokemonIdParam(ctx)
+		if err != nil {
+			return err
+		}
 
 		pkmts, errR := repo.RetriveById(id)
 
@@ -128,12 +141,9 @@ func makeUpdatePokemonHandler(repo core.PokemonRepository) fiber.Handler {
 func makeDeletePokemonHandler(repo core.PokemonRepository) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
 
-		id := ctx.Params("id")
-
-		// the partition key is a UUID: reject anything else here instead of letting the
-		// driver fail to marshal it and surface as a 409
-		if _, err := uuid.Parse(id); err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "id must be a UUID: "+id)
+		id, err := pokemonIdParam(ctx)
+		if err != nil {
+			return err
 		}
 
 		if err := repo.Delete(id); err != nil {

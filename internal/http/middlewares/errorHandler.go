@@ -3,6 +3,7 @@ package middlewares
 import (
 	"errors"
 	"fmt"
+	"pokemon-lab-api/internal/core"
 	"pokemon-lab-api/pkg/mderrors"
 
 	"github.com/gofiber/fiber/v2"
@@ -44,7 +45,7 @@ func MakeErrorHandler(logger *zap.Logger) func(ctx *fiber.Ctx, err error) error 
 			for i, s := range mde.Stack {
 				lf = append(lf, zap.String(fmt.Sprintf("stack_%d", i), s))
 			}
-			// TODO: custom error mapping
+			// TODO: map the remaining domain errors; until then they surface as 409
 			code = fiber.ErrConflict.Code
 
 		default:
@@ -53,12 +54,28 @@ func MakeErrorHandler(logger *zap.Logger) func(ctx *fiber.Ctx, err error) error 
 				zap.Error(err))
 		}
 
+		// Checked on the whole chain, so a sentinel matches whether or not a repository wrapped it
+		// in a MetadataError.
+		if isNotFound(err) {
+			code = fiber.StatusNotFound
+			msg = "not found"
+		}
+
 		lf = append(lf, zap.Int("status_code", code))
 
-		logger.Error(msg, lf...)
+		// A 4xx is the caller's problem: keep it out of the error level.
+		if code < fiber.StatusInternalServerError {
+			logger.Warn(msg, lf...)
+		} else {
+			logger.Error(msg, lf...)
+		}
 
 		return ctx.Status(code).SendString(msg)
 	}
+}
+
+func isNotFound(err error) bool {
+	return errors.Is(err, core.ErrNotFoundPokemon) || errors.Is(err, core.ErrNotFoundPokemonType)
 }
 
 // requestFields describes the incoming request so failures can be reproduced.

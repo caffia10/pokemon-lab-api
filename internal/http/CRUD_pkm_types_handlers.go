@@ -21,7 +21,7 @@ func makeCreatePokemonTypeHandler(s core.PokemonTypeRepository) fiber.Handler {
 		errC := s.Create((*core.PokemonType)(req))
 
 		if errC != nil {
-			return fiber.ErrConflict
+			return mderrors.NewMetadataError(errC)
 		}
 
 		return ctx.SendStatus(fiber.StatusOK)

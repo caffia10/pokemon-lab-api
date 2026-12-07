@@ -56,9 +56,13 @@ func MakeErrorHandler(logger *zap.Logger) func(ctx *fiber.Ctx, err error) error 
 
 		// Checked on the whole chain, so a sentinel matches whether or not a repository wrapped it
 		// in a MetadataError.
-		if isNotFound(err) {
+		switch {
+		case isNotFound(err):
 			code = fiber.StatusNotFound
 			msg = "not found"
+		case errors.Is(err, core.ErrSelfEvolution):
+			code = fiber.StatusBadRequest
+			msg = core.ErrSelfEvolution.Error()
 		}
 
 		lf = append(lf, zap.Int("status_code", code))

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"pokemon-lab-api/internal/core"
 	"pokemon-lab-api/pkg/mderrors"
+	"slices"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -16,9 +17,26 @@ type pokemonRequest struct {
 	Category string               `json:"category"`
 	ImgUrl   string               `json:"imgUrl"`
 	Types    []pokemonTypeRequest `json:"types"`
+	// Absent and empty both mean "no evolutions": PUT replaces the whole pokemon.
+	EvolutionIds []string `json:"evolutionIds"`
 }
 
-func (req *pokemonRequest) toPokemon() *core.Pokemon {
+// validate rejects what the storage cannot hold: evolution ids reference the UUID partition
+// key, so anything else would fail in the driver and surface as a 500.
+func (req *pokemonRequest) validate() error {
+	for _, id := range req.EvolutionIds {
+		if _, err := uuid.Parse(id); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "evolutionIds must be UUIDs: "+id)
+		}
+	}
+	return nil
+}
+
+// toPokemon maps the request and applies the domain rules.
+func (req *pokemonRequest) toPokemon() (*core.Pokemon, error) {
+	if err := req.validate(); err != nil {
+		return nil, err
+	}
 	pkm := &core.Pokemon{
 		Id:       req.Id,
 		Name:     req.Name,
@@ -28,11 +46,21 @@ func (req *pokemonRequest) toPokemon() *core.Pokemon {
 		Types:    make([]core.PokemonType, 0, len(req.Types)),
 	}
 
+	// Scylla stores them in a SET, which dedupes and sorts anyway; doing it here keeps the
+	// model the same whatever repository receives it.
+	pkm.EvolutionIds = slices.Clone(req.EvolutionIds)
+	slices.Sort(pkm.EvolutionIds)
+	pkm.EvolutionIds = slices.Compact(pkm.EvolutionIds)
+
 	for _, v := range req.Types {
 		pkm.Types = append(pkm.Types, (core.PokemonType)(v))
 	}
 
-	return pkm
+	if err := pkm.Validate(); err != nil {
+		return nil, err
+	}
+
+	return pkm, nil
 }
 
 // parseBody parses the request body and keeps the parser's error detail
@@ -61,7 +89,10 @@ func makeCreatePokemonHandler(repo core.PokemonRepository) fiber.Handler {
 			return err
 		}
 
-		pkm := req.toPokemon()
+		pkm, err := req.toPokemon()
+		if err != nil {
+			return err
+		}
 
 		errC := repo.Create(pkm)
 
@@ -126,7 +157,10 @@ func makeUpdatePokemonHandler(repo core.PokemonRepository) fiber.Handler {
 			return fiber.NewError(fiber.StatusBadRequest, "id is required to update a pokemon")
 		}
 
-		pkm := req.toPokemon()
+		pkm, err := req.toPokemon()
+		if err != nil {
+			return err
+		}
 
 		errC := repo.Update(pkm)
 

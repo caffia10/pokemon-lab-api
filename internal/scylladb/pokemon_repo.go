@@ -22,10 +22,13 @@ type pokemonDto struct {
 	Weight   string   `db:"weight"`
 	ImgUrl   string   `db:"img_url"`
 	Types    []string `db:"types"` // save only the id
+	// SET<UUID>: gocql marshals each string to a UUID and back.
+	EvolutionIds []string `db:"evolution_ids"`
 }
 
 type pokemonRepository struct {
-	session *gocqlx.Session
+	session  *gocqlx.Session
+	keyspace string
 	// table allows for simple CRUD operations based on personMetadata.
 	table *table.Table
 }
@@ -34,13 +37,14 @@ func NewPokemonRepository(s *gocqlx.Session, c *config.Config) (core.PokemonRepo
 
 	var pokemonMetadata = table.Metadata{
 		Name:    c.PokemonScyllasTable,
-		Columns: []string{"id", "name", "category", "weight", "img_url", "types"},
+		Columns: []string{"id", "name", "category", "weight", "img_url", "types", "evolution_ids"},
 		PartKey: []string{"id"},
 	}
 
 	r := &pokemonRepository{
-		session: s,
-		table:   table.New(pokemonMetadata),
+		session:  s,
+		keyspace: c.ScyllaKeySpaces,
+		table:    table.New(pokemonMetadata),
 	}
 
 	return r, r.applyTable()
@@ -203,12 +207,13 @@ func (r *pokemonRepository) Delete(id string) error {
 func initializeDtoFromModel(pkm *core.Pokemon) *pokemonDto {
 
 	pkmd := &pokemonDto{
-		Id:       uuid.NewString(),
-		Name:     pkm.Name,
-		Category: pkm.Category,
-		Weight:   pkm.Weight,
-		ImgUrl:   pkm.ImgUrl,
-		Types:    make([]string, 0, len(pkm.Types)),
+		Id:           uuid.NewString(),
+		Name:         pkm.Name,
+		Category:     pkm.Category,
+		Weight:       pkm.Weight,
+		ImgUrl:       pkm.ImgUrl,
+		Types:        make([]string, 0, len(pkm.Types)),
+		EvolutionIds: pkm.EvolutionIds,
 	}
 
 	for _, t := range pkm.Types {
@@ -219,21 +224,42 @@ func initializeDtoFromModel(pkm *core.Pokemon) *pokemonDto {
 }
 
 func (r *pokemonRepository) applyTable() error {
-	data := make([]any, len(r.table.Metadata().Columns)+1)
-	data[0] = r.table.Name()
-	for i := 0; i < len(r.table.Metadata().Columns); i++ {
-		data[i+1] = r.table.Metadata().Columns[i]
-	}
-	query := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-		%s UUID PRIMARY KEY,
-		%s TEXT,
-		%s TEXT,
-		%s TEXT,
-		%s TEXT,
-		%s LIST<TEXT>
-	);`, data...)
+	name := r.table.Name()
 
-	return r.session.ExecStmt(query)
+	err := r.session.ExecStmt(fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+		id UUID PRIMARY KEY,
+		name TEXT,
+		category TEXT,
+		weight TEXT,
+		img_url TEXT,
+		types LIST<TEXT>,
+		evolution_ids SET<UUID>
+	);`, name))
+	if err != nil {
+		return err
+	}
+
+	return r.addColumnIfMissing("evolution_ids", "SET<UUID>")
+}
+
+// addColumnIfMissing migrates tables created before the column existed: CREATE TABLE IF NOT
+// EXISTS leaves an existing table untouched, and CQL has no ADD COLUMN IF NOT EXISTS.
+func (r *pokemonRepository) addColumnIfMissing(column, cqlType string) error {
+	ks, err := r.session.KeyspaceMetadata(r.keyspace)
+	if err != nil {
+		return err
+	}
+
+	tbl, ok := ks.Tables[r.table.Name()]
+	if !ok {
+		return fmt.Errorf("table %s not found in keyspace %s metadata", r.table.Name(), r.keyspace)
+	}
+
+	if _, ok := tbl.Columns[column]; ok {
+		return nil
+	}
+
+	return r.session.ExecStmt(fmt.Sprintf("ALTER TABLE %s ADD %s %s", r.table.Name(), column, cqlType))
 }
 
 func mapDtoToModel(dto *pokemonDto) core.Pokemon {
@@ -251,6 +277,8 @@ func mapDtoToModel(dto *pokemonDto) core.Pokemon {
 		Category: dto.Category,
 		Weight:   dto.Weight,
 		Types:    tps,
+		// A null SET reads as nil; answer [] so the JSON says "no evolutions", not "unknown".
+		EvolutionIds: append([]string{}, dto.EvolutionIds...),
 	}
 
 }

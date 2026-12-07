@@ -42,3 +42,32 @@ eso es un conflicto con el estado del recurso. `POST /api/pokemon-types` respond
 **Consecuencias:** el BFF ya trataba cualquier status que no fuera 400/404 como su propio 500, así
 que la UI no cambia. Un 409 vuelve a tener sentido solo si aparece un conflicto real (p. ej.
 nombre único).
+
+## 2026-12-06 — Evoluciones en pokedex: `evolution_ids SET<UUID>`, solo la arista "evoluciona a"
+
+**Contexto:** las evoluciones vivían en el localStorage de la UI: no se compartían entre
+navegadores y no las veía ningún otro servicio. Son un dato de la especie, así que entran en la
+responsabilidad de pokedex (las regiones no: esas son de `geo`).
+
+**Decisión:**
+- `core.Pokemon.EvolutionIds`: ids de las especies en las que evoluciona. "Evoluciona de" no se
+  guarda; quien lo necesite lo deriva buscando el id en `EvolutionIds` de los demás.
+- Columna `evolution_ids SET<UUID>`. El repositorio agrega la columna al arrancar si falta
+  (`addColumnIfMissing`, leyendo la metadata del keyspace), porque `CREATE TABLE IF NOT EXISTS` no
+  migra una tabla existente y CQL no tiene `ADD ... IF NOT EXISTS`.
+- Reglas: ids que no son UUID → 400 en la capa HTTP (como `pokemonIdParam`); evolucionar en sí
+  mismo → `core.ErrSelfEvolution`, regla del dominio en `Pokemon.Validate`, 400 desde el
+  middleware. Los duplicados se compactan en el request.
+- La respuesta siempre trae `EvolutionIds` como lista (`[]` para filas viejas con el SET en null).
+
+**Alternativas descartadas:**
+- Guardar también "evoluciona de": dos escrituras que pueden quedar inconsistentes sin
+  transacciones entre particiones.
+- Tabla aparte `pokemon_evolution (from_id, to_id)`: permitiría consultar el lado inverso por
+  clave, pero la UI ya tiene el listado completo y hoy no hace falta.
+- Validar que los ids existan: N lecturas por escritura, y el borrado igual deja referencias
+  colgadas (ver abajo).
+
+**Consecuencias:** borrar un pokémon no lo saca de `evolution_ids` de los demás: limpiarlo pide
+un full scan (no hay índice sobre el SET). Los lectores ignoran ids que no resuelven, y la UI
+los descarta en el próximo guardado.
